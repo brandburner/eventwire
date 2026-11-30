@@ -160,3 +160,14 @@
  .comparison-narrow{display:none}
  .comparison-wide{display:block}
 }
+
+/* Change requests share the existing optional review panel. */
+.change-list-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.change-list-reason{padding:16px 0;border-bottom:1px solid var(--line)}
+.change-list-reason summary{line-height:1.6}
+.change-list-wording{font-size:14px;overflow-wrap:anywhere}
+.change-list-wording table{display:block;max-width:100%;overflow:auto}
+.change-list-wording td,.change-list-wording th{padding:12px}
+#changeListScope{width:100%;max-width:100%}
+#changeListReasons textarea{width:100%;margin-top:8px}
+#changeListStatus{overflow-wrap:anywhere}
