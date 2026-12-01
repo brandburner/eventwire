@@ -6,12 +6,16 @@
   const body = clean.body ? clean.body(html) : new DOMParser().parseFromString(clean(html), 'text/html').body;
   const result=[];let inline=[];
   const flush=()=>{if(inline.some(n=>n.textContent.trim()||n.nodeName==='BR'))result.push('<p>'+inline.map(n=>n.nodeType===3?esc(n.textContent):n.outerHTML).join('')+'</p>');inline=[];};
-  for(const n of body.childNodes){
+  // Layout wrappers (including GOV.UK's govspeak div) are not editing units.
+  // Keep semantic structures such as lists, tables and quotations intact.
+  const visit=nodes=>{for(const n of nodes){
    if(n.nodeType===8)continue;
    if(n.nodeType===3||['A','SPAN','STRONG','B','EM','I','ABBR','BR'].includes(n.nodeName)){inline.push(n);continue;}
-   flush();if(n.outerHTML)result.push(n.outerHTML);
-  }
-  flush();return result;
+   flush();
+   if(n.nodeName==='DIV'){visit(n.childNodes);flush();}
+   else if(n.outerHTML)result.push(n.outerHTML);
+  }};
+  visit(body.childNodes);flush();return result;
  }
  const equal=(a,b)=>a.length===b.length&&a.every((value,index)=>value===b[index]);
  function changes(before, after) {
