@@ -11,7 +11,7 @@
    if(['STRONG','B'].includes(node.tagName))next.bold=true;
    if(['EM','I'].includes(node.tagName))next.italics=true;
    const children=Array.from(node.childNodes,n=>runs(n,next)).flat();
-   if(node.tagName==='A'&&/^https?:\/\//.test(node.getAttribute('href')||''))return [new ExternalHyperlink({link:node.getAttribute('href'),children:Array.from(node.childNodes,n=>runs(n,{...next,style:'Hyperlink'})).flat()})];
+   if(node.tagName==='A'&&/^(?:https?:\/\/|mailto:|tel:)/i.test(node.getAttribute('href')||''))return [new ExternalHyperlink({link:node.getAttribute('href'),children:Array.from(node.childNodes,n=>runs(n,{...next,style:'Hyperlink'})).flat()})];
    return children;
   }
   function paragraph(nodes,options={},runStyle={}){return new Paragraph({spacing:{after:140,line:276},...options,children:nodes.flatMap(n=>runs(n,runStyle))});}

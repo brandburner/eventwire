@@ -10,12 +10,17 @@ function updateChangeListScope() {
 }
 function renderChangeListPanel() {
  updateChangeListScope();
- const record=changeListRecord(current());
+ let record;
+ try {record=changeListRecord(current());}
+ catch(error){$('changeListReasons').textContent='Cannot prepare this guide: '+error.message;return;}
+ const openKeys=new Set(Array.from($('changeListReasons').querySelectorAll('details[open]'),el=>el.dataset.reasonKey));
  const changes=record.sections.flatMap(s=>s.changes.map(c=>({s,c})));
  $('changeListReasons').innerHTML='<h3>Reasons for changes in this guide</h3><p>'+changes.length+' change(s). Reasons are optional while preparing the request. Missing reasons are marked in the download; your private review notes are not included.</p>'+changes.map(({s,c},i)=>'<details class="change-list-reason"><summary>'+escape(s.title)+' · '+c.action+' · '+escape(DraftChangeList.locator(c))+'</summary><div class="change-list-wording"><h4>Change</h4>'+(c.before.length?c.before.join(''):'<p>Addition — no existing wording.</p>')+'<h4>To</h4>'+(c.after.length?c.after.join(''):'<p>Delete without replacement.</p>')+'</div><label for="changeReason'+i+'">Reason for this change</label><textarea id="changeReason'+i+'" data-change-reason="'+i+'" rows="3" placeholder="Explain why the publishing team should make this edit">'+escape(c.reason)+'</textarea></details>').join('');
+ $('changeListReasons').querySelectorAll('details').forEach((el,i)=>{el.dataset.reasonKey=changes[i].c.key;el.open=openKeys.has(el.dataset.reasonKey)});
  document.querySelectorAll('[data-change-reason]').forEach(el=>el.oninput=()=>{
   const st=state();st.changeReasons=st.changeReasons||{};
-  st.changeReasons[changes[Number(el.dataset.changeReason)].c.key]=el.value;
+  const key=changes[Number(el.dataset.changeReason)].c.key;
+  if(el.value)st.changeReasons[key]=el.value;else delete st.changeReasons[key];
   persist();
  });
 }

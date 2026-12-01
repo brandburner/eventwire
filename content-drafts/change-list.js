@@ -3,30 +3,58 @@
  'use strict';
  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function units(html, clean) {
-  const body = new DOMParser().parseFromString(clean(html), 'text/html').body;
-  // Preserve bare text pasted into contenteditable as well as lists and tables.
-  return Array.from(body.childNodes).filter(n => n.nodeType !== 3 || n.textContent.trim()).map(n => n.nodeType === 3 ? '<p>'+esc(n.textContent)+'</p>' : n.outerHTML).filter(Boolean);
+  const body = clean.body ? clean.body(html) : new DOMParser().parseFromString(clean(html), 'text/html').body;
+  const result=[];let inline=[];
+  const flush=()=>{if(inline.some(n=>n.textContent.trim()||n.nodeName==='BR'))result.push('<p>'+inline.map(n=>n.nodeType===3?esc(n.textContent):n.outerHTML).join('')+'</p>');inline=[];};
+  for(const n of body.childNodes){
+   if(n.nodeType===8)continue;
+   if(n.nodeType===3||['A','SPAN','STRONG','B','EM','I','ABBR','BR'].includes(n.nodeName)){inline.push(n);continue;}
+   flush();if(n.outerHTML)result.push(n.outerHTML);
+  }
+  flush();return result;
  }
+ const equal=(a,b)=>a.length===b.length&&a.every((value,index)=>value===b[index]);
  function changes(before, after) {
-  if (JSON.stringify(before) === JSON.stringify(after)) return [];
+  if (equal(before,after)) return [];
+  let prefix=0,suffix=0;
+  while(prefix<before.length&&prefix<after.length&&before[prefix]===after[prefix])prefix++;
+  while(suffix<before.length-prefix&&suffix<after.length-prefix&&before[before.length-1-suffix]===after[after.length-1-suffix])suffix++;
+  const original=before,originalAfter=after;
+  before=before.slice(prefix,before.length-suffix);after=after.slice(prefix,after.length-suffix);
   // A very long chapter is still fully represented without an unbounded matrix.
-  if (before.length * after.length > 1000000) return [{start:0,end:before.length,before,after,previous:'',next:'',wholeChapter:true}];
+  if (before.length * after.length > 1000000) return [{start:0,end:original.length,before:original,after:originalAfter,previous:'',next:'',wholeChapter:true}];
   const dp = Array.from({length:before.length+1}, () => new Uint32Array(after.length+1));
   for(let i=before.length-1;i>=0;i--) for(let j=after.length-1;j>=0;j--) dp[i][j]=before[i]===after[j]?1+dp[i+1][j+1]:Math.max(dp[i+1][j],dp[i][j+1]);
   const result=[]; let i=0,j=0,hunk=null;
-  const flush=()=>{if(hunk){hunk.end=i;hunk.next=before[i]||'';result.push(hunk);hunk=null;}};
+  const flush=()=>{if(hunk){hunk.end=prefix+i;hunk.next=original[prefix+i]||'';result.push(hunk);hunk=null;}};
   while(i<before.length || j<after.length){
    if(i<before.length && j<after.length && before[i]===after[j]){flush();i++;j++;continue;}
-   if(!hunk)hunk={start:i,before:[],after:[],previous:before[i-1]||'',next:''};
+   if(!hunk)hunk={start:prefix+i,before:[],after:[],previous:original[prefix+i-1]||'',next:''};
    if(j<after.length && (i===before.length || dp[i][j+1]>=dp[i+1][j]))hunk.after.push(after[j++]);
    else hunk.before.push(before[i++]);
   }
   flush();return result;
  }
- function pageRecord(page, state, effective, clean) {
+ // Per-sanitizer, per-section caches hold the baseline and only the latest draft.
+ // Reasons and reviewer metadata never enter this cache. Exact inputs invalidate it.
+ let comparisonCaches=new WeakMap();
+ function resetCache(){comparisonCaches=new WeakMap()}
+ function compareSection(section,draft,clean,{cache=true}={}) {
+  let entries=comparisonCaches.get(clean);
+  if(!entries&&cache){entries=new WeakMap();comparisonCaches.set(clean,entries)}
+  const previous=cache&&entries.get(section);
+  if(previous&&previous.source===section.before&&previous.draft===draft)return previous.value;
+  const before=previous&&previous.source===section.before?previous.value.before:Object.freeze(units(section.before,clean));
+  const after=section.before===draft?before:Object.freeze(units(draft,clean));
+  const edits=changes(before,after).map(c=>Object.freeze({...c,before:Object.freeze(c.before),after:Object.freeze(c.after)}));
+  const value=Object.freeze({before,after,changes:Object.freeze(edits)});
+  if(cache)entries.set(section,{source:section.before,draft,value});
+  return value;
+ }
+ function pageRecord(page, state, effective, clean, options) {
   const sections=page.sections.map((s,index)=>{
-   const before=units(s.before,clean),after=units(effective(s),clean);
-   return {slug:s.slug,title:s.title,url:page.sections.length===1?page.url:page.url.replace(/\/$/,'')+'/'+s.slug,before,after,manual:Object.hasOwn(state.edits||{},s.slug),changes:changes(before,after).map(c=>{
+   const {before,after,changes:edits}=compareSection(s,effective(s),clean,options);
+   return {slug:s.slug,title:s.title,url:page.sections.length===1?page.url:page.url.replace(/\/$/,'')+'/'+s.slug,before,after,manual:Object.hasOwn(state.edits||{},s.slug),changes:edits.map(c=>{
     const key=JSON.stringify([s.slug,c.start,c.before,c.after]);
     return {...c,key,reason:(state.changeReasons||{})[key]||'',action:c.before.length?(c.after.length?'Replace':'Delete'):'Insert'};
    }),index};
@@ -77,10 +105,13 @@
   }
   return node(doc.body).replace(/\n{3,}/g,'\n\n').trim()+'\n';
  }
- async function fingerprint(records) {
-  const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
-  for(const p of records)for(const s of p.sections){s.beforeHash=await hash(s.before.join('\n'));s.afterHash=await hash(s.after.join('\n'));}
+ async function fingerprint(records, subtle=root.crypto?.subtle) {
+  const hash=async s=>Array.from(new Uint8Array(await subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
+  for(const p of records)for(const s of p.sections){
+   try {if(!subtle)throw Error('WebCrypto unavailable');s.beforeHash=await hash(s.before.join('\n'));s.afterHash=equal(s.before,s.after)?s.beforeHash:await hash(s.after.join('\n'));}
+   catch(error){s.beforeHash=s.afterHash='Unavailable — browser could not compute SHA-256';}
+  }
   return records;
  }
- root.DraftChangeList={units,changes,pageRecord,render,markdown,fingerprint,locator};
+ root.DraftChangeList={units,equal,changes,compareSection,resetCache,pageRecord,render,markdown,fingerprint,locator};
 })(globalThis);
