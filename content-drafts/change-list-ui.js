@@ -28,11 +28,10 @@ async function downloadChangeList(format) {
  const buttons=[$('downloadChangeList'),$('downloadChangeMarkdown')];
  buttons.forEach(b=>b.disabled=true);
  try {
-  // Snapshot before asynchronous hashing; later edits cannot change this export.
+  // Snapshot before packaging; later edits cannot change this export.
   const records=($('changeListScope').value==='filtered'?queueSelection().map(i=>pages[i]):[current()]).map(changeListRecord);
   if(!records.length)throw Error('No guides match the filters. Clear a filter or choose this guide.');
   $('changeListStatus').textContent='Preparing change list…';
-  await DraftChangeList.fingerprint(records);
   const html=DraftChangeList.render(records), content=format==='md'?DraftChangeList.markdown(html):html;
   const blob=format==='docx'?await DraftChangeWord.build(html):new Blob([content],{type:format==='md'?'text/markdown;charset=utf-8':'text/html;charset=utf-8'});
   const url=URL.createObjectURL(blob);
